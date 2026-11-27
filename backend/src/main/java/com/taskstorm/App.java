@@ -41,7 +41,7 @@ public class App {
         manager.submitTask("Second Counting Experiment", "COUNT");
 
         manager.executeAllParallel(workerCount, strategy);
-
+        manager.displayEventHistory();
         System.out.println("\n========== FINAL TASK SUMMARY ==========");
 
         for (Task task : manager.getAllTasks()) {

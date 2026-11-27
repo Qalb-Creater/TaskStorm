@@ -4,6 +4,8 @@ package com.taskstorm.parallel;
 import com.taskstorm.models.Task;
 import com.taskstorm.scheduler.TaskScheduler;
 import com.taskstorm.core.TaskExecutor;
+import com.taskstorm.events.EventPublisher;
+import com.taskstorm.events.TaskEvent;
 
 import java.util.List;
 import java.util.ArrayList;
@@ -14,10 +16,10 @@ import java.util.concurrent.Future;
 public class ParallelEngine {
 
     private final int workerCount;
-
     private final TaskScheduler scheduler = new TaskScheduler();
+    private final EventPublisher eventPublisher;
 
-    public ParallelEngine(int workerCount) {
+    public ParallelEngine(int workerCount, EventPublisher eventPublisher) {
 
         if (workerCount <= 0) {
             throw new IllegalArgumentException(
@@ -25,6 +27,7 @@ public class ParallelEngine {
         }
 
         this.workerCount = workerCount;
+        this.eventPublisher = eventPublisher;
     }
 
     public void executeParallel(List<Task> tasks, String strategy) {
@@ -50,26 +53,32 @@ public class ParallelEngine {
             for (int i = 0; i < workerCount; i++) {
 
                 final int workerId = i + 1;
+                final String workerName = "Worker-" + workerId;
 
                 workers[i] = Executors.newSingleThreadExecutor(
-                        runnable -> new Thread(
-                                runnable,
-                                "Worker-" + workerId
-                        )
-                );
+                        runnable -> new Thread(runnable, workerName));
 
                 for (Task task : assignments.get(i)) {
 
+                    eventPublisher.publish(new TaskEvent(
+                            task.getTaskId(),
+                            task.getTaskName(),
+                            "TASK_ASSIGNED",
+                            workerName,
+                            "Task assigned to " + workerName
+                    ));
+
                     Future<?> future = workers[i].submit(() -> {
 
-                        System.out.println("\n[Worker "
-                                + workerId + "] Starting: "
+                        System.out.println(
+                                "\n[" + workerName + "] Starting: "
                                 + task.getTaskName());
 
-                        new TaskExecutor().execute(task);
+                        new TaskExecutor(eventPublisher)
+                                .execute(task, workerName);
 
-                        System.out.println("[Worker "
-                                + workerId + "] Finished: "
+                        System.out.println(
+                                "[" + workerName + "] Finished: "
                                 + task.getTaskName());
                     });
 
@@ -83,8 +92,7 @@ public class ParallelEngine {
 
         } catch (Exception e) {
 
-            System.out.println("Execution error: "
-                    + e.getMessage());
+            System.out.println("Execution error: " + e.getMessage());
 
         } finally {
 
@@ -94,14 +102,12 @@ public class ParallelEngine {
                 }
             }
 
-            long totalTime =
-                    System.currentTimeMillis() - startTime;
+            long totalTime = System.currentTimeMillis() - startTime;
 
             System.out.println("\n==================================");
             System.out.println("     EXECUTION COMPLETED");
             System.out.println("==================================");
-            System.out.println("Total Execution Time: "
-                    + totalTime + " ms");
+            System.out.println("Total Execution Time: " + totalTime + " ms");
         }
     }
 }
