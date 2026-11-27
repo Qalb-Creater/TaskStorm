@@ -1,16 +1,19 @@
 
 package com.taskstorm.core;
 
-import com.taskstorm.models.Task;
-import com.taskstorm.parallel.ParallelEngine;
 import com.taskstorm.events.EventPublisher;
 import com.taskstorm.events.TaskEvent;
+import com.taskstorm.models.Task;
+import com.taskstorm.monitoring.SystemMonitor;
 import com.taskstorm.monitoring.WorkerInfo;
 import com.taskstorm.monitoring.WorkerRegistry;
+import com.taskstorm.parallel.ParallelEngine;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class TaskManager {
 
@@ -18,130 +21,51 @@ public class TaskManager {
 
     private final EventPublisher eventPublisher = new EventPublisher();
 
-    private final TaskExecutor executor =
-            new TaskExecutor(eventPublisher);
+    private final WorkerRegistry workerRegistry = new WorkerRegistry();
 
-    private final WorkerRegistry workerRegistry =
-            new WorkerRegistry();
+    private final SystemMonitor systemMonitor = new SystemMonitor();
 
-    private final AtomicBoolean executionInProgress =
-            new AtomicBoolean(false);
+    private final ExecutorService executionService =
+            Executors.newSingleThreadExecutor();
 
-    public synchronized Task submitTask(
-            String taskName,
-            String taskType
-    ) {
+    public synchronized Task submitTask(String taskName, String taskType) {
 
         if (taskName == null || taskName.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Task name cannot be empty"
-            );
+            throw new IllegalArgumentException("Task name cannot be empty");
         }
 
         if (taskType == null || taskType.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Task type cannot be empty"
-            );
+            throw new IllegalArgumentException("Task type cannot be empty");
         }
 
-        String normalizedType = taskType.toUpperCase();
+        Task task = new Task(taskName, taskType);
 
-        if (!normalizedType.equals("SUM")
-                && !normalizedType.equals("COUNT")
-                && !normalizedType.equals("MULTIPLICATION")) {
-
-            throw new IllegalArgumentException(
-                    "Unsupported task type: " + taskType
-            );
-        }
-
-        Task task = new Task(taskName.trim(), normalizedType);
         tasks.add(task);
-
-        System.out.println("\nNew Task Submitted!");
-        System.out.println("Task ID: " + task.getTaskId());
-        System.out.println("Task Name: " + task.getTaskName());
-        System.out.println("Task Type: " + task.getTaskType());
 
         eventPublisher.publish(new TaskEvent(
                 task.getTaskId(),
                 task.getTaskName(),
                 "TASK_SUBMITTED",
-                "TaskManager",
+                "SYSTEM",
                 "New task submitted"
         ));
 
         return task;
     }
 
-    public void executeTask(String taskId) {
-
-        Task task = getTask(taskId);
-
-        if (task != null) {
-            executor.execute(task, "Main-Thread");
-        } else {
-            System.out.println("Task not found: " + taskId);
-        }
+    public synchronized List<Task> getAllTasks() {
+        return new ArrayList<>(tasks);
     }
 
-    public void executeAllParallel(
-            int workerCount,
-            String strategy
-    ) {
+    public synchronized Task getTaskById(String taskId) {
 
-        List<Task> pendingTasks = new ArrayList<>();
-
-        synchronized (this) {
-            for (Task task : tasks) {
-                if ("PENDING".equals(task.getStatus())) {
-                    pendingTasks.add(task);
-                }
+        for (Task task : tasks) {
+            if (task.getTaskId().equals(taskId)) {
+                return task;
             }
         }
 
-        if (pendingTasks.isEmpty()) {
-            System.out.println("No pending tasks available.");
-            return;
-        }
-
-        ParallelEngine engine = new ParallelEngine(
-                workerCount,
-                eventPublisher,
-                workerRegistry
-        );
-
-        engine.executeParallel(pendingTasks, strategy);
-    }
-
-    public boolean startParallelExecution(
-            int workerCount,
-            String strategy
-    ) {
-
-        if (!executionInProgress.compareAndSet(false, true)) {
-            return false;
-        }
-
-        Thread executionThread = new Thread(() -> {
-            try {
-                executeAllParallel(workerCount, strategy);
-            } finally {
-                executionInProgress.set(false);
-            }
-        }, "TaskStorm-Execution");
-
-        executionThread.start();
-
-        return true;
-    }
-
-    public boolean isExecutionInProgress() {
-        return executionInProgress.get();
-    }
-
-    public void displayEventHistory() {
-        eventPublisher.displayEventHistory();
+        return null;
     }
 
     public List<TaskEvent> getAllEvents() {
@@ -152,18 +76,41 @@ public class TaskManager {
         return workerRegistry.getAllWorkers();
     }
 
-    public synchronized List<Task> getAllTasks() {
-        return new ArrayList<>(tasks);
+    public WorkerInfo getWorker(String workerId) {
+        return workerRegistry.getWorker(workerId);
     }
 
-    public synchronized Task getTask(String taskId) {
+    public Map<String, Object> getSystemMetrics() {
+        return systemMonitor.getSystemMetrics();
+    }
 
-        for (Task task : tasks) {
-            if (task.getTaskId().equals(taskId)) {
-                return task;
-            }
-        }
+    public Map<String, Object> getProcessInfo() {
+        return systemMonitor.getProcessInfo();
+    }
 
-        return null;
+    public void executeAllParallel(int workerCount, String strategy) {
+
+        ParallelEngine engine = new ParallelEngine(
+                workerCount,
+                eventPublisher,
+                workerRegistry
+        );
+
+        engine.executeParallel(getAllTasks(), strategy);
+    }
+
+    public void startParallelExecution(int workerCount, String strategy) {
+
+        executionService.submit(() ->
+                executeAllParallel(workerCount, strategy)
+        );
+    }
+
+    public void displayEventHistory() {
+        eventPublisher.displayEventHistory();
+    }
+
+    public void shutdown() {
+        executionService.shutdown();
     }
 }

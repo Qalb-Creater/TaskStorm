@@ -11,4 +11,5 @@ com\taskstorm\api\TaskStormServer.class
 com\taskstorm\App.class
 com\taskstorm\api\TaskJson.class
 com\taskstorm\monitoring\WorkerInfo.class
+com\taskstorm\monitoring\SystemMonitor.class
 com\taskstorm\monitoring\WorkerRegistry.class
