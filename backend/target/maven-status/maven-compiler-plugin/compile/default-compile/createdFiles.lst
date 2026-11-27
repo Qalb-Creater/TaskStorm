@@ -1,0 +1,6 @@
+com\taskstorm\parallel\ParallelEngine.class
+com\taskstorm\core\TaskManager.class
+com\taskstorm\scheduler\TaskScheduler.class
+com\taskstorm\models\Task.class
+com\taskstorm\core\TaskExecutor.class
+com\taskstorm\App.class
