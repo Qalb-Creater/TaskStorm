@@ -8,6 +8,7 @@ import com.taskstorm.events.TaskEvent;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class TaskManager {
 
@@ -15,13 +16,32 @@ public class TaskManager {
 
     private final EventPublisher eventPublisher = new EventPublisher();
 
-    private final TaskExecutor executor =
-            new TaskExecutor(eventPublisher);
+    private final TaskExecutor executor = new TaskExecutor(eventPublisher);
 
-    public synchronized Task submitTask(
-            String taskName, String taskType) {
+    private final AtomicBoolean executionInProgress =
+            new AtomicBoolean(false);
 
-        Task task = new Task(taskName, taskType);
+    public synchronized Task submitTask(String taskName, String taskType) {
+
+        if (taskName == null || taskName.isBlank()) {
+            throw new IllegalArgumentException("Task name cannot be empty");
+        }
+
+        if (taskType == null || taskType.isBlank()) {
+            throw new IllegalArgumentException("Task type cannot be empty");
+        }
+
+        String normalizedType = taskType.toUpperCase();
+
+        if (!normalizedType.equals("SUM")
+                && !normalizedType.equals("COUNT")
+                && !normalizedType.equals("MULTIPLICATION")) {
+            throw new IllegalArgumentException(
+                    "Unsupported task type: " + taskType
+            );
+        }
+
+        Task task = new Task(taskName.trim(), normalizedType);
         tasks.add(task);
 
         System.out.println("\nNew Task Submitted!");
@@ -74,8 +94,38 @@ public class TaskManager {
         engine.executeParallel(pendingTasks, strategy);
     }
 
+    public boolean startParallelExecution(
+            int workerCount,
+            String strategy
+    ) {
+
+        if (!executionInProgress.compareAndSet(false, true)) {
+            return false;
+        }
+
+        Thread executionThread = new Thread(() -> {
+            try {
+                executeAllParallel(workerCount, strategy);
+            } finally {
+                executionInProgress.set(false);
+            }
+        }, "TaskStorm-Execution");
+
+        executionThread.start();
+
+        return true;
+    }
+
+    public boolean isExecutionInProgress() {
+        return executionInProgress.get();
+    }
+
     public void displayEventHistory() {
         eventPublisher.displayEventHistory();
+    }
+
+    public List<TaskEvent> getAllEvents() {
+        return eventPublisher.getAllEvents();
     }
 
     public synchronized List<Task> getAllTasks() {
