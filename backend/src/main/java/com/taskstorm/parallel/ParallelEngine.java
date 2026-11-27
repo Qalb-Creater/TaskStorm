@@ -6,6 +6,7 @@ import com.taskstorm.scheduler.TaskScheduler;
 import com.taskstorm.core.TaskExecutor;
 import com.taskstorm.events.EventPublisher;
 import com.taskstorm.events.TaskEvent;
+import com.taskstorm.monitoring.WorkerRegistry;
 
 import java.util.List;
 import java.util.ArrayList;
@@ -18,16 +19,22 @@ public class ParallelEngine {
     private final int workerCount;
     private final TaskScheduler scheduler = new TaskScheduler();
     private final EventPublisher eventPublisher;
+    private final WorkerRegistry workerRegistry;
 
-    public ParallelEngine(int workerCount, EventPublisher eventPublisher) {
-
+    public ParallelEngine(
+            int workerCount,
+            EventPublisher eventPublisher,
+            WorkerRegistry workerRegistry
+    ) {
         if (workerCount <= 0) {
             throw new IllegalArgumentException(
-                    "Worker count must be greater than zero");
+                    "Worker count must be greater than zero"
+            );
         }
 
         this.workerCount = workerCount;
         this.eventPublisher = eventPublisher;
+        this.workerRegistry = workerRegistry;
     }
 
     public void executeParallel(List<Task> tasks, String strategy) {
@@ -35,8 +42,7 @@ public class ParallelEngine {
         List<List<Task>> assignments =
                 scheduler.scheduleTasks(tasks, workerCount, strategy);
 
-        ExecutorService[] workers =
-                new ExecutorService[workerCount];
+        ExecutorService[] workers = new ExecutorService[workerCount];
 
         List<Future<?>> futures = new ArrayList<>();
 
@@ -54,11 +60,20 @@ public class ParallelEngine {
 
                 final int workerId = i + 1;
                 final String workerName = "Worker-" + workerId;
+                final String registryId = "worker-" + workerId;
+
+                workerRegistry.registerWorker(
+                        registryId,
+                        workerName
+                );
 
                 workers[i] = Executors.newSingleThreadExecutor(
-                        runnable -> new Thread(runnable, workerName));
+                        runnable -> new Thread(runnable, workerName)
+                );
 
                 for (Task task : assignments.get(i)) {
+
+                    workerRegistry.incrementAssigned(registryId);
 
                     eventPublisher.publish(new TaskEvent(
                             task.getTaskId(),
@@ -70,16 +85,36 @@ public class ParallelEngine {
 
                     Future<?> future = workers[i].submit(() -> {
 
-                        System.out.println(
-                                "\n[" + workerName + "] Starting: "
-                                + task.getTaskName());
+                        workerRegistry.markBusy(
+                                registryId,
+                                task.getTaskId(),
+                                task.getTaskName()
+                        );
 
-                        new TaskExecutor(eventPublisher)
-                                .execute(task, workerName);
+                        try {
 
-                        System.out.println(
-                                "[" + workerName + "] Finished: "
-                                + task.getTaskName());
+                            System.out.println(
+                                    "\n[" + workerName + "] Starting: "
+                                            + task.getTaskName()
+                            );
+
+                            new TaskExecutor(eventPublisher)
+                                    .execute(task, workerName);
+
+                            if ("COMPLETED".equals(task.getStatus())) {
+                                workerRegistry.incrementCompleted(registryId);
+                            } else {
+                                workerRegistry.incrementFailed(registryId);
+                            }
+
+                            System.out.println(
+                                    "[" + workerName + "] Finished: "
+                                            + task.getTaskName()
+                            );
+
+                        } finally {
+                            workerRegistry.markIdle(registryId);
+                        }
                     });
 
                     futures.add(future);
@@ -92,7 +127,9 @@ public class ParallelEngine {
 
         } catch (Exception e) {
 
-            System.out.println("Execution error: " + e.getMessage());
+            System.out.println(
+                    "Execution error: " + e.getMessage()
+            );
 
         } finally {
 
@@ -102,12 +139,15 @@ public class ParallelEngine {
                 }
             }
 
-            long totalTime = System.currentTimeMillis() - startTime;
+            long totalTime =
+                    System.currentTimeMillis() - startTime;
 
             System.out.println("\n==================================");
             System.out.println("     EXECUTION COMPLETED");
             System.out.println("==================================");
-            System.out.println("Total Execution Time: " + totalTime + " ms");
+            System.out.println(
+                    "Total Execution Time: " + totalTime + " ms"
+            );
         }
     }
 }

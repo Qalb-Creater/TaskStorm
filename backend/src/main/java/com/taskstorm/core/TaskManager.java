@@ -5,6 +5,8 @@ import com.taskstorm.models.Task;
 import com.taskstorm.parallel.ParallelEngine;
 import com.taskstorm.events.EventPublisher;
 import com.taskstorm.events.TaskEvent;
+import com.taskstorm.monitoring.WorkerInfo;
+import com.taskstorm.monitoring.WorkerRegistry;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -16,19 +18,30 @@ public class TaskManager {
 
     private final EventPublisher eventPublisher = new EventPublisher();
 
-    private final TaskExecutor executor = new TaskExecutor(eventPublisher);
+    private final TaskExecutor executor =
+            new TaskExecutor(eventPublisher);
+
+    private final WorkerRegistry workerRegistry =
+            new WorkerRegistry();
 
     private final AtomicBoolean executionInProgress =
             new AtomicBoolean(false);
 
-    public synchronized Task submitTask(String taskName, String taskType) {
+    public synchronized Task submitTask(
+            String taskName,
+            String taskType
+    ) {
 
         if (taskName == null || taskName.isBlank()) {
-            throw new IllegalArgumentException("Task name cannot be empty");
+            throw new IllegalArgumentException(
+                    "Task name cannot be empty"
+            );
         }
 
         if (taskType == null || taskType.isBlank()) {
-            throw new IllegalArgumentException("Task type cannot be empty");
+            throw new IllegalArgumentException(
+                    "Task type cannot be empty"
+            );
         }
 
         String normalizedType = taskType.toUpperCase();
@@ -36,6 +49,7 @@ public class TaskManager {
         if (!normalizedType.equals("SUM")
                 && !normalizedType.equals("COUNT")
                 && !normalizedType.equals("MULTIPLICATION")) {
+
             throw new IllegalArgumentException(
                     "Unsupported task type: " + taskType
             );
@@ -71,7 +85,10 @@ public class TaskManager {
         }
     }
 
-    public void executeAllParallel(int workerCount, String strategy) {
+    public void executeAllParallel(
+            int workerCount,
+            String strategy
+    ) {
 
         List<Task> pendingTasks = new ArrayList<>();
 
@@ -88,8 +105,11 @@ public class TaskManager {
             return;
         }
 
-        ParallelEngine engine =
-                new ParallelEngine(workerCount, eventPublisher);
+        ParallelEngine engine = new ParallelEngine(
+                workerCount,
+                eventPublisher,
+                workerRegistry
+        );
 
         engine.executeParallel(pendingTasks, strategy);
     }
@@ -126,6 +146,10 @@ public class TaskManager {
 
     public List<TaskEvent> getAllEvents() {
         return eventPublisher.getAllEvents();
+    }
+
+    public List<WorkerInfo> getAllWorkers() {
+        return workerRegistry.getAllWorkers();
     }
 
     public synchronized List<Task> getAllTasks() {

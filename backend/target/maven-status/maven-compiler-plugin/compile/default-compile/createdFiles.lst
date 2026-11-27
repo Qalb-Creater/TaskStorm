@@ -1,6 +1,5 @@
 com\taskstorm\events\EventPublisher.class
 com\taskstorm\parallel\ParallelEngine.class
-com\taskstorm\api\TaskJson.class
 com\taskstorm\scheduler\TaskScheduler.class
 com\taskstorm\models\Task.class
 com\taskstorm\core\TaskManager.class
@@ -10,3 +9,6 @@ com\taskstorm\api\EventJson.class
 com\taskstorm\api\TaskRequest.class
 com\taskstorm\api\TaskStormServer.class
 com\taskstorm\App.class
+com\taskstorm\api\TaskJson.class
+com\taskstorm\monitoring\WorkerInfo.class
+com\taskstorm\monitoring\WorkerRegistry.class

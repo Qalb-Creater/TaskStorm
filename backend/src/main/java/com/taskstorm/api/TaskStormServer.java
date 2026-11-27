@@ -44,6 +44,7 @@ public class TaskStormServer {
         server.createContext("/api/tasks/execute", this::handleExecution);
         server.createContext("/api/tasks", this::handleTasks);
         server.createContext("/api/events", this::handleEvents);
+        server.createContext("/api/workers", this::handleWorkers);
         server.createContext("/api/health", this::handleHealth);
 
         server.setExecutor(null);
@@ -52,10 +53,12 @@ public class TaskStormServer {
         System.out.println("\n==================================");
         System.out.println("       TASKSTORM REST API");
         System.out.println("==================================");
+
         System.out.println("Server running at http://localhost:8080");
         System.out.println("Tasks:   http://localhost:8080/api/tasks");
         System.out.println("Execute: http://localhost:8080/api/tasks/execute");
         System.out.println("Events:  http://localhost:8080/api/events");
+        System.out.println("Workers: http://localhost:8080/api/workers");
         System.out.println("Health:  http://localhost:8080/api/health");
     }
 
@@ -77,6 +80,7 @@ public class TaskStormServer {
             }
 
             json.append("]");
+
             sendResponse(exchange, 200, json.toString());
 
         } else if ("POST".equalsIgnoreCase(method)) {
@@ -108,6 +112,7 @@ public class TaskStormServer {
                 .readNBytes(MAX_REQUEST_SIZE + 1);
 
         if (requestData.length > MAX_REQUEST_SIZE) {
+
             sendResponse(exchange, 413,
                     "{\"error\":\"Request body is too large\"}");
             return;
@@ -144,6 +149,7 @@ public class TaskStormServer {
     private void handleExecution(HttpExchange exchange) throws IOException {
 
         if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+
             sendResponse(exchange, 405,
                     "{\"error\":\"Method not allowed\"}");
             return;
@@ -155,6 +161,7 @@ public class TaskStormServer {
         );
 
         if (!started) {
+
             sendResponse(exchange, 409,
                     "{\"error\":\"Task execution is already in progress\"}");
             return;
@@ -175,15 +182,18 @@ public class TaskStormServer {
     private void handleEvents(HttpExchange exchange) throws IOException {
 
         if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+
             sendResponse(exchange, 405,
                     "{\"error\":\"Method not allowed\"}");
             return;
         }
 
         List<TaskEvent> events = manager.getAllEvents();
+
         StringBuilder json = new StringBuilder("[");
 
         for (int i = 0; i < events.size(); i++) {
+
             json.append(EventJson.convert(events.get(i)));
 
             if (i < events.size() - 1) {
@@ -192,12 +202,48 @@ public class TaskStormServer {
         }
 
         json.append("]");
+
         sendResponse(exchange, 200, json.toString());
     }
+
+   
+private void handleWorkers(HttpExchange exchange) throws IOException {
+
+    if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+        sendResponse(exchange, 405,
+                "{\"error\":\"Method not allowed\"}");
+        return;
+    }
+
+    List<Map<String, Object>> workerData = new java.util.ArrayList<>();
+
+    for (var worker : manager.getAllWorkers()) {
+
+        Map<String, Object> workerMap = new java.util.LinkedHashMap<>();
+
+        workerMap.put("workerId", worker.getWorkerId());
+        workerMap.put("threadName", worker.getThreadName());
+        workerMap.put("status", worker.getStatus());
+        workerMap.put("currentTaskId", worker.getCurrentTaskId());
+        workerMap.put("currentTaskName", worker.getCurrentTaskName());
+        workerMap.put("tasksAssigned", worker.getTasksAssigned());
+        workerMap.put("tasksCompleted", worker.getTasksCompleted());
+        workerMap.put("tasksFailed", worker.getTasksFailed());
+        workerMap.put("lastUpdated", worker.getLastUpdated().toString());
+
+        workerData.add(workerMap);
+    }
+
+    String response = objectMapper.writeValueAsString(workerData);
+
+    sendResponse(exchange, 200, response);
+}
+
 
     private void handleHealth(HttpExchange exchange) throws IOException {
 
         if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+
             sendResponse(exchange, 405,
                     "{\"error\":\"Method not allowed\"}");
             return;
