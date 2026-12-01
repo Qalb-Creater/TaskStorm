@@ -1,4 +1,3 @@
-
 package com.taskstorm.monitoring;
 
 import java.util.ArrayList;
@@ -10,10 +9,13 @@ public class WorkerRegistry {
     private final ConcurrentHashMap<String, WorkerInfo> workers =
             new ConcurrentHashMap<>();
 
-    public void registerWorker(String workerId, String threadName) {
-        workers.putIfAbsent(
+    public WorkerInfo registerWorker(
+            String workerId,
+            String threadName
+    ) {
+        return workers.computeIfAbsent(
                 workerId,
-                new WorkerInfo(workerId, threadName)
+                id -> new WorkerInfo(id, threadName)
         );
     }
 

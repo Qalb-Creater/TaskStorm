@@ -1,7 +1,9 @@
 
 package com.taskstorm.api;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+
 import com.taskstorm.core.TaskManager;
 import com.taskstorm.events.TaskEvent;
 import com.taskstorm.models.Task;
@@ -21,19 +23,47 @@ import java.util.Map;
 
 public class TaskStormServer {
 
+    private static final int PORT = 8080;
+
     private final TaskManager manager;
     private final ObjectMapper objectMapper;
+    private final int workerCount;
+    private final String schedulingStrategy;
 
     private HttpServer server;
 
-    private static final int PORT = 8080;
-    private static final int WORKER_COUNT = 4;
-    private static final String SCHEDULING_STRATEGY = "ROUND_ROBIN";
+    public TaskStormServer(
+            TaskManager manager,
+            int workerCount,
+            String schedulingStrategy
+    ) {
+        if (manager == null) {
+            throw new IllegalArgumentException("TaskManager cannot be null");
+        }
 
-    public TaskStormServer(TaskManager manager) {
+        if (workerCount <= 0) {
+            throw new IllegalArgumentException(
+                    "Worker count must be greater than zero"
+            );
+        }
+
+        if (schedulingStrategy == null
+                || !List.of("ROUND_ROBIN", "LEAST_LOADED", "SJF")
+                .contains(schedulingStrategy.toUpperCase())) {
+            throw new IllegalArgumentException(
+                    "Invalid scheduling strategy"
+            );
+        }
+
         this.manager = manager;
         this.objectMapper = new ObjectMapper();
+        this.workerCount = workerCount;
+        this.schedulingStrategy = schedulingStrategy.toUpperCase();
     }
+
+    // =====================================================
+    // SERVER STARTUP
+    // =====================================================
 
     public void start() throws IOException {
 
@@ -46,15 +76,27 @@ public class TaskStormServer {
         server.createContext("/api/tasks/execute", this::handleExecution);
         server.createContext("/api/tasks", this::handleTasks);
 
-        // Event API
+        // Event and worker APIs
         server.createContext("/api/events", this::handleEvents);
-
-        // Worker API
         server.createContext("/api/workers", this::handleWorkers);
 
         // System monitoring APIs
         server.createContext("/api/system/process", this::handleProcessInfo);
         server.createContext("/api/system", this::handleSystem);
+
+        // Execution and scheduling APIs
+        server.createContext(
+                "/api/metrics/execution",
+                this::handleExecutionMetrics
+        );
+
+        server.createContext(
+                "/api/scheduler/stats",
+                this::handleSchedulerStats
+        );
+
+        // Benchmark API
+        server.createContext("/api/benchmark", this::handleBenchmark);
 
         // Health API
         server.createContext("/api/health", this::handleHealth);
@@ -63,33 +105,145 @@ public class TaskStormServer {
         server.start();
 
         System.out.println("\n======================================");
-        System.out.println("       TASKSTORM REST API");
+        System.out.println("          TASKSTORM REST API");
         System.out.println("======================================");
 
-        System.out.println("Server running on port: " + PORT);
+        System.out.println("Server running at http://localhost:" + PORT);
 
-        System.out.println("\nAvailable Endpoints:");
-
+        System.out.println("\nTASK APIs");
         System.out.println("GET  /api/tasks");
         System.out.println("POST /api/tasks");
         System.out.println("POST /api/tasks/execute");
 
+        System.out.println("\nMONITORING APIs");
         System.out.println("GET  /api/events");
         System.out.println("GET  /api/workers");
-
         System.out.println("GET  /api/system");
         System.out.println("GET  /api/system/process");
+        System.out.println("GET  /api/metrics/execution");
 
+        System.out.println("\nSCHEDULING APIs");
+        System.out.println("GET  /api/scheduler/stats");
+
+        System.out.println("\nBENCHMARK API");
+        System.out.println("POST /api/benchmark");
+
+        System.out.println("\nHEALTH API");
         System.out.println("GET  /api/health");
 
-        System.out.println("\n======================================");
+        System.out.println("\nWorker Count: " + workerCount);
+        System.out.println("Scheduling Strategy: " + schedulingStrategy);
+
+        System.out.println("======================================");
     }
 
-    // ==========================================
-    // TASK ENDPOINTS
-    // ==========================================
+    // =====================================================
+    // CORS AND REQUEST HELPERS
+    // =====================================================
 
-    private void handleTasks(HttpExchange exchange) throws IOException {
+    private void addCorsHeaders(HttpExchange exchange) {
+
+        exchange.getResponseHeaders().set(
+                "Access-Control-Allow-Origin",
+                "*"
+        );
+
+        exchange.getResponseHeaders().set(
+                "Access-Control-Allow-Methods",
+                "GET, POST, OPTIONS"
+        );
+
+        exchange.getResponseHeaders().set(
+                "Access-Control-Allow-Headers",
+                "Content-Type"
+        );
+    }
+
+    private boolean handlePreflight(HttpExchange exchange)
+            throws IOException {
+
+        if (!"OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+            return false;
+        }
+
+        addCorsHeaders(exchange);
+        exchange.sendResponseHeaders(204, -1);
+        exchange.close();
+
+        return true;
+    }
+
+    private boolean requireMethod(
+            HttpExchange exchange,
+            String expectedMethod
+    ) throws IOException {
+
+        if (handlePreflight(exchange)) {
+            return false;
+        }
+
+        if (!expectedMethod.equalsIgnoreCase(
+                exchange.getRequestMethod())) {
+
+            sendJson(
+                    exchange,
+                    405,
+                    Map.of("error", "Method not allowed")
+            );
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private void sendJson(
+            HttpExchange exchange,
+            int statusCode,
+            Object data
+    ) throws IOException {
+
+        String response = objectMapper.writeValueAsString(data);
+
+        sendResponse(exchange, statusCode, response);
+    }
+
+    private void sendResponse(
+            HttpExchange exchange,
+            int statusCode,
+            String response
+    ) throws IOException {
+
+        addCorsHeaders(exchange);
+
+        byte[] responseBytes =
+                response.getBytes(StandardCharsets.UTF_8);
+
+        exchange.getResponseHeaders().set(
+                "Content-Type",
+                "application/json; charset=UTF-8"
+        );
+
+        exchange.sendResponseHeaders(
+                statusCode,
+                responseBytes.length
+        );
+
+        try (OutputStream output = exchange.getResponseBody()) {
+            output.write(responseBytes);
+        }
+    }
+
+    // =====================================================
+    // TASK APIs
+    // =====================================================
+
+    private void handleTasks(HttpExchange exchange)
+            throws IOException {
+
+        if (handlePreflight(exchange)) {
+            return;
+        }
 
         String method = exchange.getRequestMethod();
 
@@ -113,10 +267,10 @@ public class TaskStormServer {
 
         } else {
 
-            sendResponse(
+            sendJson(
                     exchange,
                     405,
-                    "{\"error\":\"Method not allowed\"}"
+                    Map.of("error", "Method not allowed")
             );
         }
     }
@@ -131,15 +285,19 @@ public class TaskStormServer {
                     TaskRequest.class
             );
 
-            if (request.getTaskName() == null
+            if (request == null
+                    || request.getTaskName() == null
                     || request.getTaskName().isBlank()
                     || request.getTaskType() == null
                     || request.getTaskType().isBlank()) {
 
-                sendResponse(
+                sendJson(
                         exchange,
                         400,
-                        "{\"error\":\"Task name and type are required\"}"
+                        Map.of(
+                                "error",
+                                "Task name and type are required"
+                        )
                 );
 
                 return;
@@ -158,63 +316,48 @@ public class TaskStormServer {
 
         } catch (Exception e) {
 
-            sendResponse(
+            sendJson(
                     exchange,
                     400,
-                    objectMapper.writeValueAsString(
-                            Map.of("error", e.getMessage() == null
+                    Map.of(
+                            "error",
+                            e.getMessage() == null
                                     ? "Invalid task request"
-                                    : e.getMessage())
+                                    : e.getMessage()
                     )
             );
         }
     }
 
-    // ==========================================
-    // TASK EXECUTION ENDPOINT
-    // ==========================================
-
     private void handleExecution(HttpExchange exchange)
             throws IOException {
 
-        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-
-            sendResponse(
-                    exchange,
-                    405,
-                    "{\"error\":\"Method not allowed\"}"
-            );
-
+        if (!requireMethod(exchange, "POST")) {
             return;
         }
 
         manager.startParallelExecution(
-                WORKER_COUNT,
-                SCHEDULING_STRATEGY
+                workerCount,
+                schedulingStrategy
         );
 
-        sendResponse(
-                exchange,
-                202,
-                "{\"message\":\"Parallel task execution started\"}"
-        );
+        Map<String, Object> response = new LinkedHashMap<>();
+
+        response.put("message", "Parallel execution started");
+        response.put("workerCount", workerCount);
+        response.put("strategy", schedulingStrategy);
+
+        sendJson(exchange, 202, response);
     }
 
-    // ==========================================
-    // EVENT ENDPOINT
-    // ==========================================
+    // =====================================================
+    // EVENT API
+    // =====================================================
 
     private void handleEvents(HttpExchange exchange)
             throws IOException {
 
-        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
-
-            sendResponse(
-                    exchange,
-                    405,
-                    "{\"error\":\"Method not allowed\"}"
-            );
-
+        if (!requireMethod(exchange, "GET")) {
             return;
         }
 
@@ -231,21 +374,14 @@ public class TaskStormServer {
         );
     }
 
-    // ==========================================
-    // WORKER MONITORING ENDPOINT
-    // ==========================================
+    // =====================================================
+    // WORKER API
+    // =====================================================
 
     private void handleWorkers(HttpExchange exchange)
             throws IOException {
 
-        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
-
-            sendResponse(
-                    exchange,
-                    405,
-                    "{\"error\":\"Method not allowed\"}"
-            );
-
+        if (!requireMethod(exchange, "GET")) {
             return;
         }
 
@@ -257,7 +393,6 @@ public class TaskStormServer {
 
             workerMap.put("workerId", worker.getWorkerId());
             workerMap.put("threadName", worker.getThreadName());
-
             workerMap.put("status", worker.getStatus());
 
             workerMap.put("currentTaskId", worker.getCurrentTaskId());
@@ -278,67 +413,134 @@ public class TaskStormServer {
         sendJson(exchange, 200, workerData);
     }
 
-    // ==========================================
-    // SYSTEM MONITORING ENDPOINT
-    // ==========================================
+    // =====================================================
+    // SYSTEM MONITORING APIs
+    // =====================================================
 
     private void handleSystem(HttpExchange exchange)
             throws IOException {
 
-        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
-
-            sendResponse(
-                    exchange,
-                    405,
-                    "{\"error\":\"Method not allowed\"}"
-            );
-
+        if (!requireMethod(exchange, "GET")) {
             return;
         }
 
-        Map<String, Object> metrics = manager.getSystemMetrics();
-
-        sendJson(exchange, 200, metrics);
+        sendJson(
+                exchange,
+                200,
+                manager.getSystemMetrics()
+        );
     }
-
-    // ==========================================
-    // TASKSTORM PROCESS INFORMATION ENDPOINT
-    // ==========================================
 
     private void handleProcessInfo(HttpExchange exchange)
             throws IOException {
 
-        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
-
-            sendResponse(
-                    exchange,
-                    405,
-                    "{\"error\":\"Method not allowed\"}"
-            );
-
+        if (!requireMethod(exchange, "GET")) {
             return;
         }
 
-        Map<String, Object> processInfo = manager.getProcessInfo();
-
-        sendJson(exchange, 200, processInfo);
+        sendJson(
+                exchange,
+                200,
+                manager.getProcessInfo()
+        );
     }
 
-    // ==========================================
-    // HEALTH CHECK ENDPOINT
-    // ==========================================
+    // =====================================================
+    // EXECUTION METRICS API
+    // =====================================================
+
+    private void handleExecutionMetrics(HttpExchange exchange)
+            throws IOException {
+
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+
+        sendJson(
+                exchange,
+                200,
+                manager.getExecutionMetrics()
+        );
+    }
+
+    // =====================================================
+    // SCHEDULER STATISTICS API
+    // =====================================================
+
+    private void handleSchedulerStats(HttpExchange exchange)
+            throws IOException {
+
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+
+        sendJson(
+                exchange,
+                200,
+                manager.getSchedulingStats()
+        );
+    }
+
+    // =====================================================
+    // CPU BENCHMARK API
+    // =====================================================
+
+    private void handleBenchmark(HttpExchange exchange)
+            throws IOException {
+
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+
+        try {
+
+            Map<String, Object> request = objectMapper.readValue(
+                    exchange.getRequestBody(),
+                    new TypeReference<Map<String, Object>>() {}
+            );
+
+            if (request == null) {
+                request = Map.of();
+            }
+
+            long size = request.get("size") instanceof Number
+                    ? ((Number) request.get("size")).longValue()
+                    : 10_000_000L;
+
+            int workers = request.get("workerCount") instanceof Number
+                    ? ((Number) request.get("workerCount")).intValue()
+                    : workerCount;
+
+            Map<String, Object> result = manager.runBenchmark(
+                    size,
+                    workers
+            );
+
+            sendJson(exchange, 200, result);
+
+        } catch (Exception e) {
+
+            sendJson(
+                    exchange,
+                    400,
+                    Map.of(
+                            "error",
+                            e.getMessage() == null
+                                    ? "Benchmark failed"
+                                    : e.getMessage()
+                    )
+            );
+        }
+    }
+
+    // =====================================================
+    // HEALTH API
+    // =====================================================
 
     private void handleHealth(HttpExchange exchange)
             throws IOException {
 
-        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
-
-            sendResponse(
-                    exchange,
-                    405,
-                    "{\"error\":\"Method not allowed\"}"
-            );
-
+        if (!requireMethod(exchange, "GET")) {
             return;
         }
 
@@ -347,73 +549,15 @@ public class TaskStormServer {
         health.put("application", "TaskStorm");
         health.put("status", "RUNNING");
         health.put("port", PORT);
+        health.put("workerCount", workerCount);
+        health.put("schedulingStrategy", schedulingStrategy);
         health.put("timestamp", System.currentTimeMillis());
 
         sendJson(exchange, 200, health);
     }
-
-    // ==========================================
-    // JSON RESPONSE HELPER
-    // ==========================================
-
-    private void sendJson(
-            HttpExchange exchange,
-            int statusCode,
-            Object data
-    ) throws IOException {
-
-        String response = objectMapper.writeValueAsString(data);
-
-        sendResponse(exchange, statusCode, response);
+public void stop() {
+    if (server != null) {
+        server.stop(1);
     }
-
-    // ==========================================
-    // HTTP RESPONSE HELPER
-    // ==========================================
-
-    private void sendResponse(
-            HttpExchange exchange,
-            int statusCode,
-            String response
-    ) throws IOException {
-
-        byte[] responseBytes =
-                response.getBytes(StandardCharsets.UTF_8);
-
-        exchange.getResponseHeaders().set(
-                "Content-Type",
-                "application/json; charset=UTF-8"
-        );
-
-        exchange.getResponseHeaders().set(
-                "Access-Control-Allow-Origin",
-                "*"
-        );
-
-        exchange.getResponseHeaders().set(
-                "Access-Control-Allow-Methods",
-                "GET, POST, OPTIONS"
-        );
-
-        exchange.getResponseHeaders().set(
-                "Access-Control-Allow-Headers",
-                "Content-Type"
-        );
-
-        if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
-            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-            exchange.sendResponseHeaders(204, -1);
-            exchange.close();
-            return;
-        }
-
-        exchange.sendResponseHeaders(
-                statusCode,
-                responseBytes.length
-        );
-
-        try (OutputStream output = exchange.getResponseBody()) {
-            output.write(responseBytes);
-        }
-    }
+}
 }

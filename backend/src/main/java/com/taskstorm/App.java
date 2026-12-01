@@ -1,9 +1,9 @@
 
 package com.taskstorm;
 
+import com.taskstorm.api.TaskStormServer;
 import com.taskstorm.core.TaskManager;
 import com.taskstorm.models.Task;
-import com.taskstorm.api.TaskStormServer;
 
 public class App {
 
@@ -13,61 +13,168 @@ public class App {
         System.out.println("       TASKSTORM COMPUTING ENGINE");
         System.out.println("======================================");
 
-        int availableCores = Runtime.getRuntime().availableProcessors();
+        // Detect available CPU processors
+        int availableCores =
+                Runtime.getRuntime().availableProcessors();
+
         int workerCount = Math.min(4, availableCores);
 
+        // Default configuration
         String strategy = "ROUND_ROBIN";
+        boolean demoMode = false;
 
-        if (args.length > 0) {
-            strategy = args[0].toUpperCase();
+        // Read command-line arguments
+        for (String arg : args) {
+
+            if ("--demo".equalsIgnoreCase(arg)) {
+
+                demoMode = true;
+
+            } else if ("ROUND_ROBIN".equalsIgnoreCase(arg)
+                    || "LEAST_LOADED".equalsIgnoreCase(arg)
+                    || "SJF".equalsIgnoreCase(arg)) {
+
+                strategy = arg.toUpperCase();
+
+            } else {
+
+                System.out.println("Invalid argument: " + arg);
+                System.out.println(
+                        "Supported strategies: ROUND_ROBIN, LEAST_LOADED, SJF"
+                );
+                System.out.println("Optional argument: --demo");
+                return;
+            }
         }
 
-        if (!strategy.equals("ROUND_ROBIN")
-                && !strategy.equals("LEAST_LOADED")) {
-
-            System.out.println("Invalid scheduling strategy!");
-            System.out.println("Use ROUND_ROBIN or LEAST_LOADED");
-            return;
-        }
-
+        // Display configuration
         System.out.println("Available CPU Cores: " + availableCores);
         System.out.println("Worker Threads: " + workerCount);
         System.out.println("Scheduling Strategy: " + strategy);
+        System.out.println("Demo Mode: " + demoMode);
 
-        // Initialize Task Manager
+        // Initialize TaskManager
         TaskManager manager = new TaskManager();
 
-        // Start REST API Server
-        TaskStormServer server = new TaskStormServer(manager);
-        server.start();
+        // Start REST API server with selected configuration
+        TaskStormServer server = new TaskStormServer(
+                manager,
+                workerCount,
+                strategy
+        );
 
-        // Submit Tasks
-        manager.submitTask("Calculate Large Sum", "SUM");
-        manager.submitTask("Calculate Multiplication", "MULTIPLICATION");
-        manager.submitTask("Counting Experiment", "COUNT");
-        manager.submitTask("Second Sum Experiment", "SUM");
-        manager.submitTask("Second Counting Experiment", "COUNT");
+        try {
 
-        // Execute Tasks in Parallel
-        manager.executeAllParallel(workerCount, strategy);
+            server.start();
 
-        // Display Event History
-        manager.displayEventHistory();
+            // Run sample tasks only when demo mode is enabled
+            if (demoMode) {
 
-        // Display Final Task Summary
-        System.out.println("\n========== FINAL TASK SUMMARY ==========");
+                System.out.println(
+                        "\nLoading demonstration tasks..."
+                );
 
-        for (Task task : manager.getAllTasks()) {
+                manager.submitTask(
+                        "Calculate Large Sum",
+                        "SUM"
+                );
 
-            System.out.println("\nTask: " + task.getTaskName());
-            System.out.println("ID: " + task.getTaskId());
-            System.out.println("Status: " + task.getStatus());
-            System.out.println("Result: " + task.getResult());
+                manager.submitTask(
+                        "Calculate Multiplication",
+                        "MULTIPLICATION"
+                );
+
+                manager.submitTask(
+                        "Counting Experiment",
+                        "COUNT"
+                );
+
+                manager.submitTask(
+                        "Second Sum Experiment",
+                        "SUM"
+                );
+
+                manager.submitTask(
+                        "Second Counting Experiment",
+                        "COUNT"
+                );
+
+                // Execute demonstration tasks
+                manager.executeAllParallel(
+                        workerCount,
+                        strategy
+                );
+
+                manager.displayEventHistory();
+
+                // Display final results
+                System.out.println(
+                        "\n========== FINAL TASK SUMMARY =========="
+                );
+
+                for (Task task : manager.getAllTasks()) {
+
+                    System.out.println(
+                            "\nTask: " + task.getTaskName()
+                    );
+
+                    System.out.println(
+                            "ID: " + task.getTaskId()
+                    );
+
+                    System.out.println(
+                            "Status: " + task.getStatus()
+                    );
+
+                    System.out.println(
+                            "Result: " + task.getResult()
+                    );
+
+                    System.out.println(
+                            "Execution Time: "
+                                    + task.getExecutionTime()
+                                    + " ms"
+                    );
+                }
+            }
+
+            System.out.println("\n======================================");
+            System.out.println("         TASKSTORM IS READY");
+            System.out.println("======================================");
+
             System.out.println(
-                    "Execution Time: " + task.getExecutionTime() + " ms");
+                    "API: http://localhost:8080"
+            );
+
+            System.out.println(
+                    "Health: http://localhost:8080/api/health"
+            );
+
+            System.out.println(
+                    "Waiting for requests..."
+            );
+
+        } catch (Exception e) {
+
+            manager.shutdown();
+            throw e;
+
         }
 
-        System.out.println("\nTaskStorm execution completed!");
-        System.out.println("REST API remains active at localhost:8080");
+        // Graceful shutdown
+        Runtime.getRuntime().addShutdownHook(
+                new Thread(() -> {
+                    System.out.println(
+                            "\nShutting down TaskStorm..."
+                    );
+
+                    server.stop();
+                    manager.shutdown();
+
+                    System.out.println(
+                            "TaskStorm stopped successfully."
+                    );
+                })
+        );
     }
 }
