@@ -1,4 +1,3 @@
-
 package com.taskstorm.monitoring;
 
 import java.time.LocalDateTime;
@@ -22,41 +21,37 @@ public class WorkerInfo {
         this.workerId = workerId;
         this.threadName = threadName;
         this.status = "IDLE";
-        this.currentTaskId = null;
-        this.currentTaskName = null;
+        this.currentTaskId = "";
+        this.currentTaskName = "";
         this.lastUpdated = LocalDateTime.now();
     }
 
     public void markBusy(String taskId, String taskName) {
+        this.status = "BUSY";
         this.currentTaskId = taskId;
         this.currentTaskName = taskName;
-        this.status = "BUSY";
-        updateTimestamp();
+        this.lastUpdated = LocalDateTime.now();
     }
 
     public void markIdle() {
-        this.currentTaskId = null;
-        this.currentTaskName = null;
         this.status = "IDLE";
-        updateTimestamp();
+        this.currentTaskId = "";
+        this.currentTaskName = "";
+        this.lastUpdated = LocalDateTime.now();
     }
 
     public void incrementAssigned() {
         tasksAssigned.incrementAndGet();
-        updateTimestamp();
+        lastUpdated = LocalDateTime.now();
     }
 
     public void incrementCompleted() {
         tasksCompleted.incrementAndGet();
-        updateTimestamp();
+        lastUpdated = LocalDateTime.now();
     }
 
     public void incrementFailed() {
         tasksFailed.incrementAndGet();
-        updateTimestamp();
-    }
-
-    private void updateTimestamp() {
         lastUpdated = LocalDateTime.now();
     }
 

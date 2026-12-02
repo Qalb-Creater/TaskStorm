@@ -1,153 +1,152 @@
-
 package com.taskstorm.parallel;
 
-import com.taskstorm.models.Task;
-import com.taskstorm.scheduler.TaskScheduler;
 import com.taskstorm.core.TaskExecutor;
 import com.taskstorm.events.EventPublisher;
 import com.taskstorm.events.TaskEvent;
+import com.taskstorm.models.Task;
 import com.taskstorm.monitoring.WorkerRegistry;
+import com.taskstorm.scheduler.SchedulingStats;
+import com.taskstorm.scheduler.TaskScheduler;
 
-import java.util.List;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 public class ParallelEngine {
 
     private final int workerCount;
-    private final TaskScheduler scheduler = new TaskScheduler();
     private final EventPublisher eventPublisher;
     private final WorkerRegistry workerRegistry;
+
+    private final TaskScheduler scheduler = new TaskScheduler();
 
     public ParallelEngine(
             int workerCount,
             EventPublisher eventPublisher,
             WorkerRegistry workerRegistry
     ) {
-        if (workerCount <= 0) {
-            throw new IllegalArgumentException(
-                    "Worker count must be greater than zero"
-            );
-        }
-
         this.workerCount = workerCount;
         this.eventPublisher = eventPublisher;
         this.workerRegistry = workerRegistry;
     }
 
-    public void executeParallel(List<Task> tasks, String strategy) {
+    public void executeParallel(
+            List<Task> tasks,
+            String strategy
+    ) {
+        if (tasks == null) {
+            throw new IllegalArgumentException("Task list cannot be null");
+        }
 
         List<List<Task>> assignments =
                 scheduler.scheduleTasks(tasks, workerCount, strategy);
 
-        ExecutorService[] workers = new ExecutorService[workerCount];
-
+        List<ExecutorService> executors = new ArrayList<>();
         List<Future<?>> futures = new ArrayList<>();
 
-        long startTime = System.currentTimeMillis();
+        TaskExecutor taskExecutor = new TaskExecutor(eventPublisher);
 
-        System.out.println("\n==================================");
-        System.out.println("     TASKSTORM SCHEDULER");
-        System.out.println("==================================");
-        System.out.println("Strategy: " + strategy);
-        System.out.println("Workers: " + workerCount);
+        for (int i = 0; i < workerCount; i++) {
 
-        try {
+            String workerId = "Worker-" + (i + 1);
 
-            for (int i = 0; i < workerCount; i++) {
+            ExecutorService executor =
+                    Executors.newSingleThreadExecutor(runnable ->
+                            new Thread(runnable, workerId)
+                    );
 
-                final int workerId = i + 1;
-                final String workerName = "Worker-" + workerId;
-                final String registryId = "worker-" + workerId;
+            executors.add(executor);
 
-                workerRegistry.registerWorker(
-                        registryId,
-                        workerName
-                );
+            workerRegistry.registerWorker(
+                    workerId,
+                    workerId
+            );
 
-                workers[i] = Executors.newSingleThreadExecutor(
-                        runnable -> new Thread(runnable, workerName)
-                );
+            List<Task> workerTasks = assignments.get(i);
 
-                for (Task task : assignments.get(i)) {
+            for (Task task : workerTasks) {
 
-                    workerRegistry.incrementAssigned(registryId);
+                workerRegistry.incrementAssigned(workerId);
 
-                    eventPublisher.publish(new TaskEvent(
+                eventPublisher.publish(new TaskEvent(
+                        task.getTaskId(),
+                        task.getTaskName(),
+                        "TASK_ASSIGNED",
+                        workerId,
+                        "Task assigned to " + workerId
+                ));
+            }
+
+            Future<?> future = executor.submit(() -> {
+
+                for (Task task : workerTasks) {
+
+                    workerRegistry.markBusy(
+                            workerId,
                             task.getTaskId(),
-                            task.getTaskName(),
-                            "TASK_ASSIGNED",
-                            workerName,
-                            "Task assigned to " + workerName
-                    ));
+                            task.getTaskName()
+                    );
 
-                    Future<?> future = workers[i].submit(() -> {
+                    try {
 
-                        workerRegistry.markBusy(
-                                registryId,
-                                task.getTaskId(),
-                                task.getTaskName()
+                        taskExecutor.execute(task, workerId);
+
+                        if ("COMPLETED".equals(task.getStatus())) {
+                            workerRegistry.incrementCompleted(workerId);
+                        } else {
+                            workerRegistry.incrementFailed(workerId);
+                        }
+
+                    } catch (Exception e) {
+
+                        task.setStatus("FAILED");
+                        task.setResult(
+                                e.getMessage() == null
+                                        ? "Task execution failed"
+                                        : e.getMessage()
                         );
 
-                        try {
+                        workerRegistry.incrementFailed(workerId);
 
-                            System.out.println(
-                                    "\n[" + workerName + "] Starting: "
-                                            + task.getTaskName()
-                            );
-
-                            new TaskExecutor(eventPublisher)
-                                    .execute(task, workerName);
-
-                            if ("COMPLETED".equals(task.getStatus())) {
-                                workerRegistry.incrementCompleted(registryId);
-                            } else {
-                                workerRegistry.incrementFailed(registryId);
-                            }
-
-                            System.out.println(
-                                    "[" + workerName + "] Finished: "
-                                            + task.getTaskName()
-                            );
-
-                        } finally {
-                            workerRegistry.markIdle(registryId);
-                        }
-                    });
-
-                    futures.add(future);
+                    } finally {
+                        workerRegistry.markIdle(workerId);
+                    }
                 }
-            }
+            });
 
-            for (Future<?> future : futures) {
-                future.get();
-            }
-
-        } catch (Exception e) {
-
-            System.out.println(
-                    "Execution error: " + e.getMessage()
-            );
-
-        } finally {
-
-            for (ExecutorService worker : workers) {
-                if (worker != null) {
-                    worker.shutdown();
-                }
-            }
-
-            long totalTime =
-                    System.currentTimeMillis() - startTime;
-
-            System.out.println("\n==================================");
-            System.out.println("     EXECUTION COMPLETED");
-            System.out.println("==================================");
-            System.out.println(
-                    "Total Execution Time: " + totalTime + " ms"
-            );
+            futures.add(future);
         }
+
+        for (Future<?> future : futures) {
+            try {
+                future.get();
+            } catch (Exception e) {
+                System.err.println(
+                        "Worker execution error: " + e.getMessage()
+                );
+            }
+        }
+
+        for (ExecutorService executor : executors) {
+            executor.shutdown();
+
+            try {
+                if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+                    executor.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                executor.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        System.out.println("\nParallel execution completed.");
+    }
+
+    public SchedulingStats getSchedulingStats() {
+        return scheduler.getLastStats();
     }
 }
