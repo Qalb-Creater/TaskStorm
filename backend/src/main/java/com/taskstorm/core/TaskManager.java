@@ -1,5 +1,12 @@
 package com.taskstorm.core;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 import com.taskstorm.events.EventPublisher;
 import com.taskstorm.events.TaskEvent;
 import com.taskstorm.models.Task;
@@ -7,13 +14,7 @@ import com.taskstorm.monitoring.SystemMonitor;
 import com.taskstorm.monitoring.WorkerInfo;
 import com.taskstorm.monitoring.WorkerRegistry;
 import com.taskstorm.parallel.ParallelEngine;
-
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import com.taskstorm.parallel.PartitionedTaskEngine;
 
 public class TaskManager {
 
@@ -230,6 +231,112 @@ public class TaskManager {
 
         return engine.getSchedulingStats().toMap();
     }
+
+public Map<String, Object> executePartitionedSum(
+        String taskId,
+        long start,
+        long end,
+        int workerCount
+) throws Exception {
+
+    Task task = getTaskById(taskId);
+
+    if (task == null) {
+        throw new IllegalArgumentException("Task not found");
+    }
+
+    if (!"SUM".equalsIgnoreCase(task.getTaskType())) {
+        throw new IllegalArgumentException(
+                "Partitioned execution currently supports SUM tasks only"
+        );
+    }
+
+    if (!"PENDING".equals(task.getStatus())) {
+        throw new IllegalStateException(
+                "Task must be PENDING before partitioned execution"
+        );
+    }
+
+    if (start < 1 || end < start || end - start > 10_000_000) {
+        throw new IllegalArgumentException("Invalid range. Maximum range is 10 million numbers.");
+    }
+
+    if (workerCount < 1 || workerCount > 32) {
+        throw new IllegalArgumentException(
+                "Worker count must be between 1 and 32"
+        );
+    }
+
+    long started = System.currentTimeMillis();
+
+    task.setStatus("RUNNING");
+
+    eventPublisher.publish(new TaskEvent(
+            task.getTaskId(),
+            task.getTaskName(),
+            "TASK_STARTED",
+            "PARTITIONED-ENGINE",
+            "Partitioned SUM execution started"
+    ));
+
+    try {
+        PartitionedTaskEngine engine =
+                new PartitionedTaskEngine(eventPublisher);
+
+        long result = engine.executeSum(
+                task.getTaskId(),
+                task.getTaskName(),
+                start,
+                end,
+                workerCount
+        );
+
+        task.setResult("Sum calculated: " + result);
+        task.setStatus("COMPLETED");
+
+        eventPublisher.publish(new TaskEvent(
+                task.getTaskId(),
+                task.getTaskName(),
+                "TASK_COMPLETED",
+                "PARTITIONED-ENGINE",
+                "All chunks completed and final result aggregated"
+        ));
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("taskId", task.getTaskId());
+        response.put("taskName", task.getTaskName());
+        response.put("status", task.getStatus());
+        response.put("start", start);
+        response.put("end", end);
+        response.put("workerCount", workerCount);
+        response.put("result", result);
+        response.put("executionTimeMs",
+                System.currentTimeMillis() - started);
+
+        return response;
+
+    } catch (Exception e) {
+        task.setStatus("FAILED");
+        task.setResult(
+                e.getMessage() == null
+                        ? "Partitioned execution failed"
+                        : e.getMessage()
+        );
+
+        eventPublisher.publish(new TaskEvent(
+                task.getTaskId(),
+                task.getTaskName(),
+                "TASK_FAILED",
+                "PARTITIONED-ENGINE",
+                task.getResult()
+        ));
+
+        throw e;
+
+    } finally {
+        task.setExecutionTime(System.currentTimeMillis() - started);
+    }
+}
 
     public Map<String, Object> runBenchmark(
             long size,

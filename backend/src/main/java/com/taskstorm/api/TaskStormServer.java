@@ -75,7 +75,8 @@ public class TaskStormServer {
         // Task APIs
         server.createContext("/api/tasks/execute", this::handleExecution);
         server.createContext("/api/tasks", this::handleTasks);
-
+        server.createContext("/api/tasks/execute-partitioned", this::handlePartitionedExecution
+);
         // Event and worker APIs
         server.createContext("/api/events", this::handleEvents);
         server.createContext("/api/workers", this::handleWorkers);
@@ -349,6 +350,55 @@ public class TaskStormServer {
 
         sendJson(exchange, 202, response);
     }
+
+private void handlePartitionedExecution(HttpExchange exchange)
+        throws IOException {
+
+    if (!requireMethod(exchange, "POST")) {
+        return;
+    }
+
+    try {
+        Map<String, Object> request = objectMapper.readValue(
+                exchange.getRequestBody(),
+                new TypeReference<Map<String, Object>>() {}
+        );
+
+        Object taskIdValue = request.get("taskId");
+        Object startValue = request.get("start");
+        Object endValue = request.get("end");
+        Object workerValue = request.get("workerCount");
+
+        if (!(taskIdValue instanceof String)
+                || !(startValue instanceof Number)
+                || !(endValue instanceof Number)
+                || !(workerValue instanceof Number)) {
+
+            sendJson(exchange, 400, Map.of(
+                    "error",
+                    "taskId, start, end and workerCount are required"
+            ));
+            return;
+        }
+
+        Map<String, Object> result = manager.executePartitionedSum(
+                (String) taskIdValue,
+                ((Number) startValue).longValue(),
+                ((Number) endValue).longValue(),
+                ((Number) workerValue).intValue()
+        );
+
+        sendJson(exchange, 200, result);
+
+    } catch (Exception e) {
+        sendJson(exchange, 400, Map.of(
+                "error",
+                e.getMessage() == null
+                        ? "Partitioned execution failed"
+                        : e.getMessage()
+        ));
+    }
+}
 
     // =====================================================
     // EVENT API
