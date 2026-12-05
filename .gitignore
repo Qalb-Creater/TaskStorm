@@ -1,4 +1,22 @@
+# Java / Maven
+backend/target/
+target/
+*.class
 
-# Python temporary files
+# Node / React / Vite
+node_modules/
+frontend/node_modules/
+frontend/dist/
+dist/
+
+# Python
 __pycache__/
 *.pyc
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
