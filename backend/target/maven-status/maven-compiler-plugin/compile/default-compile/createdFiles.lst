@@ -3,6 +3,7 @@ com\taskstorm\parallel\ParallelEngine.class
 com\taskstorm\scheduler\TaskScheduler.class
 com\taskstorm\models\Task.class
 com\taskstorm\core\TaskManager.class
+com\taskstorm\scheduler\SchedulingStats.class
 com\taskstorm\core\TaskExecutor.class
 com\taskstorm\events\TaskEvent.class
 com\taskstorm\api\EventJson.class
@@ -11,5 +12,8 @@ com\taskstorm\api\TaskStormServer.class
 com\taskstorm\App.class
 com\taskstorm\api\TaskJson.class
 com\taskstorm\monitoring\WorkerInfo.class
+com\taskstorm\core\BenchmarkService$SumTask.class
 com\taskstorm\monitoring\SystemMonitor.class
+com\taskstorm\api\TaskStormServer$1.class
+com\taskstorm\core\BenchmarkService.class
 com\taskstorm\monitoring\WorkerRegistry.class
