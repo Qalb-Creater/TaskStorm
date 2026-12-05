@@ -69,3 +69,55 @@ Both operations produced the same sum:
 
 Files:
 - `memory-locality/memory
+
+## 4. Additional Reproducibility and Dell Testing
+
+The Python experiments were also executed locally on a Windows laptop to verify that the experiment scripts work outside Google Colab.
+
+### FIFO and LRU
+
+Source code: `cache/cache_experiment.py`
+
+The script:
+- Simulates FIFO and LRU page replacement.
+- Tests cache capacities of 2, 3, 4, and 5.
+- Calculates hits, page faults, and hit ratios.
+- Generates a CSV results file and comparison graph.
+
+### Memory Locality
+
+Source code: `memory-locality/memory_locality.py`
+
+**Local Dell execution results:**
+
+| Access Pattern | Execution Time |
+|---|---:|
+| Sequential | 0.00934 seconds |
+| Random | 0.16611 seconds |
+
+- Random / Sequential ratio: 17.79x
+- Both operations produced the same sum: `49999995000000`.
+
+The original Google Colab results are preserved separately:
+- `memory_locality_colab_results.csv`
+- `memory_locality_colab_comparison.png`
+
+### Running the Python Experiments
+
+Install dependencies:
+
+`python -m pip install numpy pandas matplotlib`
+
+Run the cache experiment from its directory:
+
+`python cache_experiment.py`
+
+Run the memory locality experiment from its directory:
+
+`python memory_locality.py`
+
+**Measurement limitation:** Random memory access uses NumPy advanced indexing, which includes data-copying overhead. Results should not be interpreted as pure hardware cache-miss measurements.
+
+### Reproducibility
+
+The Python source files, CUDA source code, CSV results, graphs, and documentation are included so that the experiments can be inspected and reproduced.
