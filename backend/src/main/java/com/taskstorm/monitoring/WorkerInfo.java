@@ -83,9 +83,9 @@ public class WorkerInfo {
         return tasksCompleted.get();
     }
 
-    public int getTasksFailed() {
-        return tasksFailed.get();
-    }
+   public int getTasksFailed() {
+    return tasksFailed.get();
+}
 
     public LocalDateTime getLastUpdated() {
         return lastUpdated;

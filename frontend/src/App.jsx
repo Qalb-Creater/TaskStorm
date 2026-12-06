@@ -624,6 +624,144 @@ function TaskStormPages({
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [taskError, setTaskError] = useState('')
+  const [concurrency, setConcurrency] = useState(null)
+  const [cacheResult, setCacheResult] = useState(null)
+  const [locality, setLocality] = useState(null)
+  const [cuda, setCuda] = useState(null)
+  const [analytics, setAnalytics] = useState(null)
+  const [history, setHistory] = useState([])
+
+  const [priorityTaskName, setPriorityTaskName] = useState('')
+  const [priorityTaskType, setPriorityTaskType] = useState('SUM')
+  const [priority, setPriority] = useState('MEDIUM')
+  const [priorityResult, setPriorityResult] = useState(null)
+  const [priorityStatus, setPriorityStatus] = useState(null)
+
+  const [distributedWorkers, setDistributedWorkers] = useState([])
+  const [nodeId, setNodeId] = useState('Node-1')
+  const [nodeHost, setNodeHost] = useState('127.0.0.1')
+  const [nodePort, setNodePort] = useState(9091)
+
+    const runConcurrencyExperiment = async () => {
+    try {
+      setBusy(true)
+      setTaskError('')
+      const result = await api.runConcurrency(500000, 4)
+      setConcurrency(result)
+    } catch (error) {
+      setTaskError(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const runCacheExperiment = async () => {
+    try {
+      setBusy(true)
+      setTaskError('')
+      const result = await api.runCache(50, 10000)
+      setCacheResult(result)
+    } catch (error) {
+      setTaskError(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const runLocalityExperiment = async () => {
+    try {
+      setBusy(true)
+      setTaskError('')
+      const result = await api.runLocality(500000)
+      setLocality(result)
+    } catch (error) {
+      setTaskError(error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const loadPerformanceData = async () => {
+    const results = await Promise.allSettled([
+      api.getCudaResults(),
+      api.getAnalyticsStats(),
+      api.getAnalyticsHistory(),
+      api.getPriorityStatus(),
+      api.getDistributedWorkers(),
+    ])
+
+    if (results[0].status === 'fulfilled') setCuda(results[0].value)
+    if (results[1].status === 'fulfilled') setAnalytics(results[1].value)
+    if (results[2].status === 'fulfilled') {
+      const data = results[2].value
+      setHistory(Array.isArray(data) ? data : data.history || [])
+    }
+    if (results[3].status === 'fulfilled') setPriorityStatus(results[3].value)
+    if (results[4].status === 'fulfilled') {
+      const data = results[4].value
+      setDistributedWorkers(Array.isArray(data) ? data : data.workers || [])
+    }
+  }
+
+  const submitPriorityTask = async () => {
+    try {
+      setTaskError('')
+      const task = {
+        taskName: priorityTaskName,
+        taskType: priorityTaskType,
+      }
+      const result = await api.submitPriorityTask(task, priority)
+      setPriorityResult(result)
+      setPriorityTaskName('')
+      const status = await api.getPriorityStatus()
+      setPriorityStatus(status)
+    } catch (error) {
+      setTaskError(error.message)
+    }
+  }
+
+  const retrievePriorityTask = async () => {
+    try {
+      setTaskError('')
+      const result = await api.getNextPriorityTask()
+      setPriorityResult(result)
+      const status = await api.getPriorityStatus()
+      setPriorityStatus(status)
+    } catch (error) {
+      setPriorityResult({ message: 'Queue is empty or no task is available.' })
+    }
+  }
+
+  const registerDistributedNode = async () => {
+    try {
+      setTaskError('')
+      await api.registerDistributedWorker(nodeId, nodeHost, Number(nodePort))
+      const data = await api.getDistributedWorkers()
+      setDistributedWorkers(Array.isArray(data) ? data : data.workers || [])
+    } catch (error) {
+      setTaskError(error.message)
+    }
+  }
+
+  const sendNodeHeartbeat = async () => {
+    try {
+      setTaskError('')
+      await api.sendHeartbeat(nodeId)
+      const data = await api.getDistributedWorkers()
+      setDistributedWorkers(Array.isArray(data) ? data : data.workers || [])
+    } catch (error) {
+      setTaskError(error.message)
+    }
+  }
+    useEffect(() => {
+    if (
+      page === 'Performance Lab' ||
+      page === 'Worker Nodes' ||
+      page === 'Task Console'
+    ) {
+      loadPerformanceData()
+    }
+  }, [page])
 
   const panelStyle = {
     background: 'var(--panel, #171a2b)',
@@ -750,52 +888,133 @@ function TaskStormPages({
       {message && <div className="demo-notice">{message}</div>}
       {taskError && <div className="demo-notice">{taskError}</div>}
 
-      {page === 'Task Console' && (
-        <>
-          <section style={panelStyle}>
-            <h2>Submit New Computational Task</h2>
-            <form onSubmit={submitTask}>
-              <div style={{ display: 'grid', gap: '15px', maxWidth: '550px' }}>
-                <label>
-                  Task Name
-                  <input
-                    value={taskName}
-                    onChange={e => setTaskName(e.target.value)}
-                    placeholder="Example: Matrix-Test-01"
-                    required
-                    style={{ display: 'block', width: '100%', padding: '12px', marginTop: '7px', borderRadius: '7px' }}
-                  />
-                </label>
-                <label>
-                  Task Type
-                  <select
-                    value={taskType}
-                    onChange={e => setTaskType(e.target.value)}
-                    style={{ display: 'block', width: '100%', padding: '12px', marginTop: '7px', borderRadius: '7px' }}
-                  >
-                    <option value="SUM">SUM</option>
-                    <option value="MULTIPLICATION">MULTIPLICATION</option>
-                    <option value="COUNT">COUNT</option>
-                  </select>
-                </label>
-                <button disabled={busy} style={buttonStyle}>
-                  {busy ? 'Please wait...' : 'Submit Task'}
-                </button>
-              </div>
-            </form>
-          </section>
+      
+      
+{page === 'Task Console' && (
+  <>
+    <section style={panelStyle}>
+      <h2>Submit New Computational Task</h2>
+      <form onSubmit={submitTask}>
+        <div style={{ display: 'grid', gap: '15px', maxWidth: '550px' }}>
+          <label>
+            Task Name
+            <input
+              value={taskName}
+              onChange={e => setTaskName(e.target.value)}
+              placeholder="Example: Matrix-Test-01"
+              required
+              style={{ display: 'block', width: '100%', padding: '12px', marginTop: '7px', borderRadius: '7px' }}
+            />
+          </label>
+          <label>
+            Task Type
+            <select
+              value={taskType}
+              onChange={e => setTaskType(e.target.value)}
+              style={{ display: 'block', width: '100%', padding: '12px', marginTop: '7px', borderRadius: '7px' }}
+            >
+              <option value="SUM">SUM</option>
+              <option value="MULTIPLICATION">MULTIPLICATION</option>
+              <option value="COUNT">COUNT</option>
+            </select>
+          </label>
+          <button disabled={busy} style={buttonStyle}>
+            {busy ? 'Please wait...' : 'Submit Task'}
+          </button>
+        </div>
+      </form>
+    </section>
 
-          <section style={panelStyle}>
-            <h2>Parallel Execution Control</h2>
-            <p>Start execution of all pending tasks using the configured backend workers.</p>
-            <button disabled={busy || pending === 0} onClick={executeTasks} style={buttonStyle}>
-              <Zap size={16} /> Execute Pending Tasks ({pending})
-            </button>
-          </section>
+    <section style={panelStyle}>
+      <h2>Parallel Execution Control</h2>
+      <p>Start execution of all pending tasks using the configured backend workers.</p>
+      <button disabled={busy || pending === 0} onClick={executeTasks} style={buttonStyle}>
+        <Zap size={16} /> Execute Pending Tasks ({pending})
+      </button>
+    </section>
 
-          <TaskTable tasks={tasks} cellStyle={cellStyle} />
-        </>
+    <section style={panelStyle}>
+      <h2>Priority Task Queue</h2>
+      <p>Submit tasks with HIGH, MEDIUM or LOW priority. The queue retrieves the highest-priority available task first.</p>
+
+      <div style={{ display: 'grid', gap: '15px', maxWidth: '550px' }}>
+        <label>
+          Task Name
+          <input
+            value={priorityTaskName}
+            onChange={e => setPriorityTaskName(e.target.value)}
+            placeholder="Enter priority task name"
+            style={{ display: 'block', width: '100%', padding: '12px', marginTop: '7px', borderRadius: '7px' }}
+          />
+        </label>
+
+        <label>
+          Task Type
+          <select
+            value={priorityTaskType}
+            onChange={e => setPriorityTaskType(e.target.value)}
+            style={{ display: 'block', width: '100%', padding: '12px', marginTop: '7px', borderRadius: '7px' }}
+          >
+            <option value="SUM">SUM</option>
+            <option value="MULTIPLICATION">MULTIPLICATION</option>
+            <option value="COUNT">COUNT</option>
+          </select>
+        </label>
+
+        <label>
+          Priority Level
+          <select
+            value={priority}
+            onChange={e => setPriority(e.target.value)}
+            style={{ display: 'block', width: '100%', padding: '12px', marginTop: '7px', borderRadius: '7px' }}
+          >
+            <option value="HIGH">HIGH</option>
+            <option value="MEDIUM">MEDIUM</option>
+            <option value="LOW">LOW</option>
+          </select>
+        </label>
+
+        <button
+          disabled={!priorityTaskName.trim()}
+          onClick={submitPriorityTask}
+          style={buttonStyle}
+        >
+          Add to Priority Queue
+        </button>
+
+        <button onClick={retrievePriorityTask} style={buttonStyle}>
+          Retrieve Next Priority Task
+        </button>
+      </div>
+
+      {priorityStatus && (
+        <div style={{ marginTop: '20px' }}>
+          <h3>Queue Status</h3>
+          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            {JSON.stringify(priorityStatus, null, 2)}
+          </pre>
+        </div>
       )}
+
+      {priorityResult && (
+        <div style={{ marginTop: '20px' }}>
+          <h3>Latest Queue Result</h3>
+          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            {JSON.stringify(priorityResult, null, 2)}
+          </pre>
+        </div>
+      )}
+    </section>
+
+    {taskError && (
+      <section style={panelStyle}>
+        <p style={{ color: '#dc2626' }}>{taskError}</p>
+      </section>
+    )}
+
+    <TaskTable tasks={tasks} cellStyle={cellStyle} />
+  </>
+)}
 
       {page === 'Live Execution' && (
         <>
@@ -978,23 +1197,122 @@ function TaskStormPages({
         </>
       )}
 
-      {page === 'Worker Nodes' && (
-        <div className="metrics-grid">
-          {workers.map((worker, i) => (
-            <section style={panelStyle} key={worker.workerId || i}>
-              <Server size={24} />
-              <h2>{worker.workerId || `Worker ${i + 1}`}</h2>
-              <p>{worker.threadName || 'Backend worker thread'}</p>
-              <h3>{worker.status || 'UNKNOWN'}</h3>
-              <p>Assigned tasks: {worker.tasksAssigned || 0}</p>
-              <p>Completed tasks: {worker.tasksCompleted || 0}</p>
-              <p>Failed tasks: {worker.tasksFailed || 0}</p>
-              <p>Current task: {worker.currentTaskName || 'None'}</p>
-            </section>
-          ))}
-          {!workers.length && <p>No worker records available. Execute tasks first.</p>}
+      
+{page === 'Worker Nodes' && (
+  <>
+    <div className="metrics-grid">
+      {workers.map((worker, i) => (
+        <section style={panelStyle} key={worker.workerId || i}>
+          <Server size={24} />
+          <h2>{worker.workerId || `Worker ${i + 1}`}</h2>
+          <p>{worker.threadName || 'Backend worker thread'}</p>
+          <h3>{worker.status || 'UNKNOWN'}</h3>
+          <p>Assigned tasks: {worker.tasksAssigned || 0}</p>
+          <p>Completed tasks: {worker.tasksCompleted || 0}</p>
+          <p>Failed tasks: {worker.tasksFailed || 0}</p>
+          <p>Current task: {worker.currentTaskName || 'None'}</p>
+        </section>
+      ))}
+      {!workers.length && <p>No worker records available. Execute tasks first.</p>}
+    </div>
+
+    <section style={panelStyle}>
+      <h2>Distributed Worker Registry</h2>
+      <p>Register distributed worker nodes and send heartbeat signals to monitor their availability.</p>
+
+      <div style={{ display: 'grid', gap: '15px', maxWidth: '550px' }}>
+        <label>
+          Node ID
+          <input
+            value={nodeId}
+            onChange={e => setNodeId(e.target.value)}
+            placeholder="Node-1"
+            style={{ display: 'block', width: '100%', padding: '12px', marginTop: '7px', borderRadius: '7px' }}
+          />
+        </label>
+
+        <label>
+          Host Address
+          <input
+            value={nodeHost}
+            onChange={e => setNodeHost(e.target.value)}
+            placeholder="127.0.0.1"
+            style={{ display: 'block', width: '100%', padding: '12px', marginTop: '7px', borderRadius: '7px' }}
+          />
+        </label>
+
+        <label>
+          Port
+          <input
+            type="number"
+            value={nodePort}
+            onChange={e => setNodePort(e.target.value)}
+            placeholder="9091"
+            style={{ display: 'block', width: '100%', padding: '12px', marginTop: '7px', borderRadius: '7px' }}
+          />
+        </label>
+
+        <button
+          disabled={!nodeId.trim() || !nodeHost.trim()}
+          onClick={registerDistributedNode}
+          style={buttonStyle}
+        >
+          Register Distributed Node
+        </button>
+
+        <button
+          disabled={!nodeId.trim()}
+          onClick={sendNodeHeartbeat}
+          style={buttonStyle}
+        >
+          Send Node Heartbeat
+        </button>
+
+        <button onClick={loadPerformanceData} style={buttonStyle}>
+          Refresh Distributed Nodes
+        </button>
+      </div>
+    </section>
+
+    <section style={panelStyle}>
+      <h2>Registered Distributed Nodes</h2>
+
+      {distributedWorkers.length > 0 ? (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead>
+              <tr>
+                <th style={cellStyle}>Node ID</th>
+                <th style={cellStyle}>Host</th>
+                <th style={cellStyle}>Port</th>
+                <th style={cellStyle}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {distributedWorkers.map((node, i) => (
+                <tr key={node.nodeId || node.workerId || i}>
+                  <td style={cellStyle}>{node.nodeId || node.workerId || 'N/A'}</td>
+                  <td style={cellStyle}>{node.host || 'N/A'}</td>
+                  <td style={cellStyle}>{node.port || 'N/A'}</td>
+                  <td style={cellStyle}>{node.status || 'UNKNOWN'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
+      ) : (
+        <p>No distributed nodes registered yet.</p>
       )}
+    </section>
+
+    {taskError && (
+      <section style={panelStyle}>
+        <p style={{ color: '#dc2626' }}>{taskError}</p>
+      </section>
+    )}
+  </>
+)}
+
 
       {(page === 'Execution Timeline' || page === 'Event Logs') && (
         <section style={panelStyle}>
@@ -1054,35 +1372,130 @@ function TaskStormPages({
         </section>
       )}
 
-      {page === 'Performance Lab' && (
-        <>
-          <section style={panelStyle}>
-            <h2>CUDA GPU vs CPU Experiments</h2>
-            <p>Recorded results from Google Colab NVIDIA Tesla T4 experiments. These are benchmark results, not live laptop GPU measurements.</p>
-            <div className="resource-details">
-              <div><span>Vector Addition Speedup</span><strong>15.39×</strong></div>
-              <div><span>Matrix Multiplication Speedup</span><strong>68.55×</strong></div>
-              <div><span>Image Inversion Speedup</span><strong>3.54×</strong></div>
-              <div><span>Correctness</span><strong>Verified</strong></div>
-            </div>
-          </section>
+     
+{page === 'Performance Lab' && (
+  <>
+    <section style={panelStyle}>
+      <h2>Parallel Concurrency Experiment</h2>
+      <p>Compare sequential and parallel task execution using multiple workers.</p>
+      <button style={buttonStyle} onClick={runConcurrencyExperiment} disabled={busy}>
+        Run Concurrency Experiment
+      </button>
 
-          <section style={panelStyle}>
-            <h2>Cache Replacement Algorithms</h2>
-            <p>FIFO and LRU page replacement simulation.</p>
-            <p>Includes page-fault comparison and a reference sequence demonstrating Belady's anomaly.</p>
-          </section>
-
-          <section style={panelStyle}>
-            <h2>Memory Locality Experiment</h2>
-            <div className="resource-details">
-              <div><span>Colab sequential vs random</span><strong>20.8×</strong></div>
-              <div><span>Laptop sequential vs random</span><strong>17.79×</strong></div>
-            </div>
-            <p>Sequential memory access was faster in the recorded experiments. Random indexing also includes NumPy advanced-indexing overhead.</p>
-          </section>
-        </>
+      {concurrency && (
+        <div className="resource-details">
+          <div><span>Sequential Time</span><strong>{concurrency.sequentialTimeMs ?? concurrency.sequentialTime ?? 'N/A'} ms</strong></div>
+          <div><span>Parallel Time</span><strong>{concurrency.parallelTimeMs ?? concurrency.parallelTime ?? 'N/A'} ms</strong></div>
+          <div><span>Workers</span><strong>{concurrency.workers ?? 'N/A'}</strong></div>
+          <div><span>Results Match</span><strong>{String(concurrency.resultsMatch ?? 'N/A')}</strong></div>
+        </div>
       )}
+    </section>
+
+    <section style={panelStyle}>
+      <h2>Cache Replacement Algorithms</h2>
+      <p>Run FIFO and LRU cache simulations and compare cache performance.</p>
+      <button style={buttonStyle} onClick={runCacheExperiment} disabled={busy}>
+        Run Cache Experiment
+      </button>
+
+      {cacheResult && (
+        <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          {JSON.stringify(cacheResult, null, 2)}
+        </pre>
+      )}
+    </section>
+
+    <section style={panelStyle}>
+      <h2>Memory Locality Experiment</h2>
+      <p>Compare sequential and randomized memory access performance.</p>
+      <button style={buttonStyle} onClick={runLocalityExperiment} disabled={busy}>
+        Run Memory Locality Experiment
+      </button>
+
+     {locality && (
+  <div className="resource-details">
+    <div>
+      <span>Sequential Access</span>
+      <strong>{locality.sequentialAccessMs} ms</strong>
+    </div>
+    <div>
+      <span>Random Access</span>
+      <strong>{locality.randomAccessMs} ms</strong>
+    </div>
+    <div>
+      <span>Array Size</span>
+      <strong>{locality.arraySize.toLocaleString()}</strong>
+    </div>
+    <div>
+      <span>Results Match</span>
+      <strong>{String(locality.resultsMatch)}</strong>
+    </div>
+    <div>
+      <span>Sequential Checksum</span>
+      <strong>{locality.sequentialChecksum.toLocaleString()}</strong>
+    </div>
+    <div>
+      <span>Random Checksum</span>
+      <strong>{locality.randomChecksum.toLocaleString()}</strong>
+    </div>
+  </div>
+)}
+    </section>
+
+    <section style={panelStyle}>
+      <h2>CUDA GPU vs CPU Experiments</h2>
+      <p>Previously recorded Google Colab GPU experiment results. These are not live laptop GPU measurements.</p>
+      <button style={buttonStyle} onClick={loadPerformanceData}>
+        Refresh CUDA Results
+      </button>
+      {cuda && (
+        <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          {JSON.stringify(cuda, null, 2)}
+        </pre>
+      )}
+    </section>
+
+    <section style={panelStyle}>
+      <h2>Execution Analytics</h2>
+      <p>Statistics collected from completed and failed task executions.</p>
+
+      {analytics && (
+        <div className="resource-details">
+          <div><span>Total Executions</span><strong>{analytics.totalExecutions ?? 'N/A'}</strong></div>
+          <div><span>Failed Executions</span><strong>{analytics.failedExecutions ?? analytics.failed ?? 'N/A'}</strong></div>
+          <div><span>Fastest Execution</span><strong>{analytics.fastestExecutionMs ?? analytics.fastest ?? 'N/A'} ms</strong></div>
+          <div><span>Success Rate</span><strong>{analytics.successRate ?? 'N/A'}%</strong></div>
+        </div>
+      )}
+
+      <h3>Execution History</h3>
+      {history.length > 0 ? (
+        <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          {JSON.stringify(history, null, 2)}
+        </pre>
+      ) : (
+        <p>No execution history available yet. Execute tasks to collect analytics.</p>
+      )}
+
+      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+        <a href="http://localhost:8080/api/reports/csv" target="_blank" rel="noreferrer">
+          Download CSV Report
+        </a>
+        <a href="http://localhost:8080/api/reports/json" target="_blank" rel="noreferrer">
+          Download JSON Report
+        </a>
+      </div>
+    </section>
+
+    {taskError && (
+      <section style={panelStyle}>
+        <p style={{ color: '#dc2626' }}>{taskError}</p>
+      </section>
+    )}
+  </>
+)}
+
 
       {page === 'About TaskStorm' && (
         <>
