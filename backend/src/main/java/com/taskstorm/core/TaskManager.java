@@ -1,4 +1,12 @@
+
 package com.taskstorm.core;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import com.taskstorm.events.EventPublisher;
 import com.taskstorm.events.TaskEvent;
@@ -7,13 +15,6 @@ import com.taskstorm.monitoring.SystemMonitor;
 import com.taskstorm.monitoring.WorkerInfo;
 import com.taskstorm.monitoring.WorkerRegistry;
 import com.taskstorm.parallel.ParallelEngine;
-
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public class TaskManager {
 
@@ -70,6 +71,65 @@ public class TaskManager {
         ));
 
         return task;
+    }
+
+    public Task submitCustomJavaTask(
+            String taskName,
+            String javaCode
+    ) {
+
+        if (taskName == null || taskName.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Task name is required."
+            );
+        }
+
+        if (javaCode == null || javaCode.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Java source code is required."
+            );
+        }
+
+        Task task = submitTask(taskName, "CUSTOM_JAVA");
+        task.setJavaCode(javaCode);
+
+        return task;
+    }
+
+    public void executeCustomTaskAsync(
+            Task task,
+            int workerCount,
+            String strategy
+    ) {
+
+        if (task == null) {
+            throw new IllegalArgumentException(
+                    "Task cannot be null."
+            );
+        }
+
+        executionService.submit(() -> {
+
+            try {
+                ParallelEngine engine = new ParallelEngine(
+                        workerCount,
+                        eventPublisher,
+                        workerRegistry
+                );
+
+                lastParallelEngine = engine;
+
+                engine.executeParallel(
+        List.of(task),
+        strategy
+);
+
+            } catch (Exception e) {
+                System.err.println(
+                        "Custom task execution error: " + e.getMessage()
+                );
+            }
+        });
     }
 
     public synchronized List<Task> getAllTasks() {

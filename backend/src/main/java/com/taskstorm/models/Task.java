@@ -1,3 +1,4 @@
+
 package com.taskstorm.models;
 
 import java.time.LocalDateTime;
@@ -13,10 +14,20 @@ public class Task {
     private long executionTime;
     private final LocalDateTime createdAt;
 
+    // Source code for custom Java tasks
+    private String javaCode;
+
+    // Existing constructor preserved
     public Task(String taskName, String taskType) {
+        this(taskName, taskType, null);
+    }
+
+    // Constructor for custom Java tasks
+    public Task(String taskName, String taskType, String javaCode) {
         this.taskId = UUID.randomUUID().toString();
         this.taskName = taskName;
         this.taskType = taskType;
+        this.javaCode = javaCode;
         this.status = "PENDING";
         this.result = "";
         this.executionTime = 0;
@@ -61,5 +72,13 @@ public class Task {
 
     public LocalDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public String getJavaCode() {
+        return javaCode;
+    }
+
+    public void setJavaCode(String javaCode) {
+        this.javaCode = javaCode;
     }
 }

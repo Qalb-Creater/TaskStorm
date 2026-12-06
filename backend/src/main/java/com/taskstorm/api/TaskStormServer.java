@@ -75,6 +75,7 @@ public class TaskStormServer {
         // Task APIs
         server.createContext("/api/tasks/execute", this::handleExecution);
         server.createContext("/api/tasks", this::handleTasks);
+        server.createContext("/api/code/execute", this::handleCustomJavaExecution);
 
         // Event and worker APIs
         server.createContext("/api/events", this::handleEvents);
@@ -114,6 +115,7 @@ public class TaskStormServer {
         System.out.println("GET  /api/tasks");
         System.out.println("POST /api/tasks");
         System.out.println("POST /api/tasks/execute");
+        System.out.println("POST /api/code/execute");
 
         System.out.println("\nMONITORING APIs");
         System.out.println("GET  /api/events");
@@ -234,6 +236,82 @@ public class TaskStormServer {
         }
     }
 
+    private Map<String, Object> readBody(HttpExchange exchange)
+            throws IOException {
+
+        return objectMapper.readValue(
+                exchange.getRequestBody(),
+                new TypeReference<Map<String, Object>>() {}
+        );
+    }
+
+    private String errorMessage(Exception e) {
+        return e.getMessage() == null
+                ? "Request processing failed"
+                : e.getMessage();
+    }
+
+    // =====================================================
+    // CUSTOM JAVA EXECUTION API
+    // =====================================================
+
+    private void handleCustomJavaExecution(HttpExchange exchange)
+            throws IOException {
+
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+
+        try {
+            Map<String, Object> body = readBody(exchange);
+
+            String taskName = body.get("taskName") instanceof String
+                    ? (String) body.get("taskName")
+                    : "";
+
+            String javaCode = body.get("javaCode") instanceof String
+                    ? (String) body.get("javaCode")
+                    : "";
+
+            if (taskName.isBlank() || javaCode.isBlank()) {
+                sendJson(exchange, 400, Map.of(
+                        "error", "Task name and Java code are required."
+                ));
+                return;
+            }
+
+            Task task = manager.submitCustomJavaTask(
+                    taskName,
+                    javaCode
+            );
+
+            manager.executeCustomTaskAsync(
+                    task,
+                    workerCount,
+                    schedulingStrategy
+            );
+
+            Map<String, Object> response = new LinkedHashMap<>();
+
+            response.put(
+                    "message",
+                    "Custom Java task submitted successfully."
+            );
+
+            response.put("taskId", task.getTaskId());
+            response.put("taskName", task.getTaskName());
+            response.put("taskType", task.getTaskType());
+            response.put("status", task.getStatus());
+
+            sendJson(exchange, 202, response);
+
+        } catch (Exception e) {
+            sendJson(exchange, 400, Map.of(
+                    "error", errorMessage(e)
+            ));
+        }
+    }
+
     // =====================================================
     // TASK APIs
     // =====================================================
@@ -321,9 +399,7 @@ public class TaskStormServer {
                     400,
                     Map.of(
                             "error",
-                            e.getMessage() == null
-                                    ? "Invalid task request"
-                                    : e.getMessage()
+                            errorMessage(e)
                     )
             );
         }
@@ -523,12 +599,7 @@ public class TaskStormServer {
             sendJson(
                     exchange,
                     400,
-                    Map.of(
-                            "error",
-                            e.getMessage() == null
-                                    ? "Benchmark failed"
-                                    : e.getMessage()
-                    )
+                    Map.of("error", errorMessage(e))
             );
         }
     }
@@ -555,9 +626,14 @@ public class TaskStormServer {
 
         sendJson(exchange, 200, health);
     }
-public void stop() {
-    if (server != null) {
-        server.stop(1);
+
+    // =====================================================
+    // SERVER STOP
+    // =====================================================
+
+    public void stop() {
+        if (server != null) {
+            server.stop(1);
+        }
     }
-}
 }
