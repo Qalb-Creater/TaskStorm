@@ -8,7 +8,7 @@ import com.taskstorm.core.TaskManager;
 import com.taskstorm.events.TaskEvent;
 import com.taskstorm.models.Task;
 import com.taskstorm.monitoring.WorkerInfo;
-
+import com.taskstorm.core.PerformanceExperimentService;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -26,6 +26,8 @@ public class TaskStormServer {
     private static final int PORT = 8080;
 
     private final TaskManager manager;
+    private final PerformanceExperimentService experimentService =
+        new PerformanceExperimentService();
     private final ObjectMapper objectMapper;
     private final int workerCount;
     private final String schedulingStrategy;
@@ -65,6 +67,49 @@ public class TaskStormServer {
     // SERVER STARTUP
     // =====================================================
 
+private void registerContext(String path, com.sun.net.httpserver.HttpHandler handler) {
+    var context = server.createContext(path, handler);
+
+    context.getFilters().add(new com.sun.net.httpserver.Filter() {
+        @Override
+        public String description() {
+            return "CORS filter";
+        }
+
+        @Override
+        public void doFilter(
+                com.sun.net.httpserver.HttpExchange exchange,
+                Chain chain
+        ) throws IOException {
+
+            var headers = exchange.getResponseHeaders();
+
+            headers.set(
+                "Access-Control-Allow-Origin",
+                "http://localhost:5173"
+            );
+
+            headers.set(
+                "Access-Control-Allow-Methods",
+                "GET, POST, PUT, DELETE, OPTIONS"
+            );
+
+            headers.set(
+                "Access-Control-Allow-Headers",
+                "Content-Type, Authorization"
+            );
+
+            if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+                exchange.sendResponseHeaders(204, -1);
+                exchange.close();
+                return;
+            }
+
+            chain.doFilter(exchange);
+        }
+    });
+}
+
     public void start() throws IOException {
 
         server = HttpServer.create(
@@ -73,33 +118,42 @@ public class TaskStormServer {
         );
 
         // Task APIs
-        server.createContext("/api/tasks/execute", this::handleExecution);
-        server.createContext("/api/tasks", this::handleTasks);
+        registerContext("/api/tasks/execute", this::handleExecution);
+        registerContext("/api/tasks", this::handleTasks);
+        registerContext("/api/code/execute", this::handleCustomJavaExecution);
 
         // Event and worker APIs
-        server.createContext("/api/events", this::handleEvents);
-        server.createContext("/api/workers", this::handleWorkers);
+        registerContext("/api/events", this::handleEvents);
+        registerContext("/api/workers", this::handleWorkers);
 
         // System monitoring APIs
-        server.createContext("/api/system/process", this::handleProcessInfo);
-        server.createContext("/api/system", this::handleSystem);
+        registerContext("/api/system/process", this::handleProcessInfo);
+        registerContext("/api/system", this::handleSystem);
 
         // Execution and scheduling APIs
-        server.createContext(
+        registerContext(
                 "/api/metrics/execution",
                 this::handleExecutionMetrics
         );
 
-        server.createContext(
+        registerContext(
                 "/api/scheduler/stats",
                 this::handleSchedulerStats
         );
 
         // Benchmark API
-        server.createContext("/api/benchmark", this::handleBenchmark);
+        registerContext("/api/benchmark", this::handleBenchmark);
+// Performance Experiment APIs
+registerContext("/api/experiments/concurrency",
+        this::handleConcurrencyExperiment);
 
+registerContext("/api/experiments/cache",
+        this::handleCacheExperiment);
+
+registerContext("/api/experiments/locality",
+        this::handleLocalityExperiment);
         // Health API
-        server.createContext("/api/health", this::handleHealth);
+        registerContext("/api/health", this::handleHealth);
 
         server.setExecutor(null);
         server.start();
@@ -532,7 +586,70 @@ public class TaskStormServer {
             );
         }
     }
+private void handleConcurrencyExperiment(HttpExchange exchange)
+        throws IOException {
+    if (!requireMethod(exchange, "POST")) return;
 
+    try {
+        Map<String, Object> request = objectMapper.readValue(
+                exchange.getRequestBody(),
+                new TypeReference<Map<String, Object>>() {}
+        );
+
+        long size = ((Number) request.get("size")).longValue();
+        int workers = ((Number) request.get("workers")).intValue();
+
+        sendJson(exchange, 200,
+                experimentService.runConcurrency(size, workers));
+
+    } catch (Exception e) {
+        sendJson(exchange, 400,
+                Map.of("error", errorMessage(e)));
+    }
+}
+
+private void handleCacheExperiment(HttpExchange exchange)
+        throws IOException {
+    if (!requireMethod(exchange, "POST")) return;
+
+    try {
+        Map<String, Object> request = objectMapper.readValue(
+                exchange.getRequestBody(),
+                new TypeReference<Map<String, Object>>() {}
+        );
+
+        int capacity = ((Number) request.get("capacity")).intValue();
+        int operations = ((Number) request.get("operations")).intValue();
+
+        sendJson(exchange, 200,
+                experimentService.runCache(capacity, operations));
+
+    } catch (Exception e) {
+        sendJson(exchange, 400,
+                Map.of("error", errorMessage(e)));
+    }
+}
+
+private void handleLocalityExperiment(HttpExchange exchange)
+        throws IOException {
+    if (!requireMethod(exchange, "POST")) return;
+
+    try {
+        Map<String, Object> request = objectMapper.readValue(
+                exchange.getRequestBody(),
+                new TypeReference<Map<String, Object>>() {}
+        );
+
+        long size = ((Number) request.get("size")).longValue();
+
+        sendJson(exchange, 200,
+                experimentService.runLocality(size));
+
+    } catch (Exception e) {
+        sendJson(exchange, 400,
+                Map.of("error", errorMessage(e)));
+    }
+}
     // =====================================================
     // HEALTH API
     // =====================================================
@@ -560,4 +677,5 @@ public void stop() {
         server.stop(1);
     }
 }
+
 }
