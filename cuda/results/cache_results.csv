@@ -1,0 +1,5 @@
+Cache Capacity,FIFO Hits,FIFO Misses,FIFO Hit Ratio (%),LRU Hits,LRU Misses,LRU Hit Ratio (%)
+2,1,14,6.67,1,14,6.67
+3,4,11,26.67,4,11,26.67
+4,3,12,20.0,5,10,33.33
+5,10,5,66.67,10,5,66.67
